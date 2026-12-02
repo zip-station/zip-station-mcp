@@ -7,6 +7,7 @@ import { registerWhoami } from "./tools/whoami.js";
 import { registerProjectTools } from "./tools/projects.js";
 import { registerStoryTools } from "./tools/stories.js";
 import { registerTicketTools } from "./tools/tickets.js";
+import { registerCustomerTools } from "./tools/customers.js";
 
 const config = loadConfig();
 
@@ -27,6 +28,7 @@ function buildServer(pat: string): McpServer {
   registerProjectTools(server, api);
   registerStoryTools(server, api);
   registerTicketTools(server, api);
+  registerCustomerTools(server, api);
   return server;
 }
 

@@ -99,7 +99,12 @@ export function registerTicketTools(server: McpServer, api: ZipStationApi) {
     "get_ticket",
     {
       title: "Get ticket",
-      description: "Fetch a ticket by internal ID, including its messages and metadata.",
+      description:
+        "Fetch a ticket by internal ID, including its messages, linked tickets and metadata. " +
+        "Also returns `customer`: the ticket's customer record (matched by email within the project) with " +
+        "`externalUserId` (the customer's user id in the project's own product), `tags`, `properties`, `notes` and ticket counts. " +
+        "`customer` is null if no customer record exists or you lack the CustomersView permission. " +
+        "Note `ticket.tags` are the ticket's own tags; `customer.tags` are tags on the customer.",
       inputSchema: {
         companyId: z.string().describe("Zip Station company ID."),
         ticketId: z.string().describe("Internal ticket ID (24-char ObjectId)."),
