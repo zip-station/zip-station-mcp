@@ -29,6 +29,9 @@ Per-request, stateless. The MCP server holds no session state; the bearer token 
 | `create_ticket` | Opens a new ticket (Open state). Optional first message via `bodyHtml`/`body`. |
 | `get_ticket` | Reads a ticket and its messages. |
 | `add_ticket_message` | Adds a reply or internal note. Email-sends if not an internal note and the project has SMTP configured. |
+| `get_ticket_draft` | Reads your saved (unsent) reply draft on a ticket. |
+| `set_ticket_draft` | Writes your reply draft on a ticket without sending it — it shows pre-filled in the composer for you to review and send. |
+| `clear_ticket_draft` | Deletes your reply draft on a ticket. |
 
 ## Running it
 

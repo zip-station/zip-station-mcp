@@ -5,6 +5,32 @@ import { ZipStationApi } from "../api.js";
 const TICKET_STATUSES = ["Open", "Pending", "Resolved", "Closed", "Merged", "Abandoned"] as const;
 const TICKET_PRIORITIES = ["Low", "Normal", "High", "Urgent"] as const;
 
+// Mirrors the SPA's plainTextToHtml (TicketDetailPage.tsx) so a plain-text draft
+// lands in the TipTap composer with the same paragraph/line-break structure.
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+function plainTextToHtml(text: string): string {
+  if (!text.trim()) return "";
+  const paragraphs = text.split(/\n\s*\n+/).filter((p) => p.length > 0);
+  return paragraphs.map((p) => `<p>${p.split("\n").map(escapeHtml).join("<br>")}</p>`).join("<p></p>");
+}
+
+function htmlToPlainText(html: string): string {
+  return html
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/p>\s*<p>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, "&")
+    .trim();
+}
+
 export function registerTicketTools(server: McpServer, api: ZipStationApi) {
   server.registerTool(
     "list_tickets",
@@ -304,6 +330,91 @@ export function registerTicketTools(server: McpServer, api: ZipStationApi) {
           { type: "text" as const, text: JSON.stringify(ticket, null, 2) },
         ],
       };
+    }
+  );
+
+  server.registerTool(
+    "get_ticket_draft",
+    {
+      title: "Get ticket draft",
+      description:
+        "Read the caller's saved reply draft on a ticket (the unsent text in the ticket's reply composer). " +
+        "Drafts are per-user: this returns the draft belonging to the user the token is for. Returns {exists:false} if none.",
+      inputSchema: {
+        companyId: z.string().describe("Zip Station company ID."),
+        ticketId: z.string().describe("Internal ticket ID (24-char ObjectId)."),
+      },
+    },
+    async ({ companyId, ticketId }) => {
+      const draft = await api.get<unknown>(
+        `/api/v1/companies/${encodeURIComponent(companyId)}/tickets/${encodeURIComponent(ticketId)}/draft`
+      );
+      return { content: [{ type: "text" as const, text: JSON.stringify(draft, null, 2) }] };
+    }
+  );
+
+  server.registerTool(
+    "set_ticket_draft",
+    {
+      title: "Set ticket draft",
+      description:
+        "Write (or overwrite) the caller's reply draft on a ticket WITHOUT sending anything. The text appears pre-filled " +
+        "in the ticket's reply composer the next time the user opens the ticket, so they can review, edit and send it themselves. " +
+        "Use this instead of add_ticket_message when the user wants to review a reply before it goes to the customer. " +
+        "Give `body` as plain text (blank lines separate paragraphs) or `bodyHtml` as simple HTML (<p>, <br>, <strong>, <em>, <a>, <ul>/<li>). " +
+        "Replaces any existing draft. Note: if the ticket is already open in a browser tab, that tab won't show the new draft until it's reloaded, " +
+        "and its auto-save may overwrite it if the user types there first.",
+      inputSchema: {
+        companyId: z.string().describe("Zip Station company ID."),
+        ticketId: z.string().describe("Internal ticket ID (24-char ObjectId)."),
+        body: z.string().optional().describe("Draft text as plain text. Blank lines become paragraph breaks. Required unless bodyHtml is given."),
+        bodyHtml: z.string().optional().describe("Draft as HTML. If given, used as-is for the composer; `body` then serves as the plaintext fallback."),
+        isInternalNote: z
+          .boolean()
+          .optional()
+          .describe("If true, the composer opens in internal-note mode instead of reply-to-customer mode. Default false."),
+      },
+    },
+    async ({ companyId, ticketId, body, bodyHtml, isInternalNote }) => {
+      if (!body?.trim() && !bodyHtml?.trim()) {
+        throw new Error("Provide `body` or `bodyHtml` with the draft text. Use clear_ticket_draft to remove a draft.");
+      }
+      const html = bodyHtml?.trim() ? bodyHtml : plainTextToHtml(body!);
+      const plain = body?.trim() ? body : htmlToPlainText(bodyHtml!);
+      await api.put<unknown>(
+        `/api/v1/companies/${encodeURIComponent(companyId)}/tickets/${encodeURIComponent(ticketId)}/draft`,
+        { body: plain, bodyHtml: html, isInternalNote: isInternalNote ?? false, isAiDraft: true }
+      );
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: JSON.stringify(
+              { saved: true, ticketId, isInternalNote: isInternalNote ?? false, body: plain },
+              null,
+              2
+            ),
+          },
+        ],
+      };
+    }
+  );
+
+  server.registerTool(
+    "clear_ticket_draft",
+    {
+      title: "Clear ticket draft",
+      description: "Delete the caller's saved reply draft on a ticket. Does nothing if there is no draft.",
+      inputSchema: {
+        companyId: z.string().describe("Zip Station company ID."),
+        ticketId: z.string().describe("Internal ticket ID (24-char ObjectId)."),
+      },
+    },
+    async ({ companyId, ticketId }) => {
+      await api.delete<unknown>(
+        `/api/v1/companies/${encodeURIComponent(companyId)}/tickets/${encodeURIComponent(ticketId)}/draft`
+      );
+      return { content: [{ type: "text" as const, text: JSON.stringify({ cleared: true, ticketId }) }] };
     }
   );
 }
