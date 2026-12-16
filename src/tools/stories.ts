@@ -23,6 +23,7 @@ interface KanbanCard {
   assignedToUserId?: string;
   linkedTicketIds?: string[];
   linkedStoryIds?: string[];
+  externalSources?: Array<{ type: string; url: string; threadTitle?: string }>;
 }
 
 // GET /board/cards/{cardNumber} returns this wrapper — the card is nested under `card`,
@@ -102,9 +103,13 @@ export function registerStoryTools(server: McpServer, api: ZipStationApi) {
         tags: z.array(z.string()).optional().describe("Tags to apply to the story."),
         assignedToUserId: z.string().optional().describe("User ID to assign the story to."),
         linkedTicketIds: z.array(z.string()).optional().describe("Ticket IDs to link to this story."),
+        externalLinks: z
+          .array(z.string())
+          .optional()
+          .describe("Links to pin to the story's External sources, e.g. the Discord thread it came from. Prefer this over putting links in the description."),
       },
     },
-    async ({ companyId, projectId, title, descriptionHtml, type, priority, columnId, status, tags, assignedToUserId, linkedTicketIds }) => {
+    async ({ companyId, projectId, title, descriptionHtml, type, priority, columnId, status, tags, assignedToUserId, linkedTicketIds, externalLinks }) => {
       const story = await api.post<KanbanCard>(
         `/api/v1/companies/${encodeURIComponent(companyId)}/projects/${encodeURIComponent(projectId)}/board/cards`,
         {
@@ -119,9 +124,30 @@ export function registerStoryTools(server: McpServer, api: ZipStationApi) {
           linkedTicketIds,
         }
       );
+      if (!externalLinks?.length) {
+        return {
+          content: [
+            { type: "text" as const, text: JSON.stringify(story, null, 2) },
+          ],
+        };
+      }
+
+      // The story exists now, so a bad link must not fail the tool: report per link instead.
+      const linkResults: Array<{ url: string; ok: boolean; error?: string }> = [];
+      for (const url of externalLinks) {
+        try {
+          await api.post<KanbanCard>(
+            `/api/v1/companies/${encodeURIComponent(companyId)}/projects/${encodeURIComponent(projectId)}/board/cards/${encodeURIComponent(story.id)}/external-source`,
+            { url }
+          );
+          linkResults.push({ url, ok: true });
+        } catch (err) {
+          linkResults.push({ url, ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+      }
       return {
         content: [
-          { type: "text" as const, text: JSON.stringify(story, null, 2) },
+          { type: "text" as const, text: JSON.stringify({ story, externalLinks: linkResults }, null, 2) },
         ],
       };
     }
@@ -171,7 +197,9 @@ export function registerStoryTools(server: McpServer, api: ZipStationApi) {
     "get_story",
     {
       title: "Get story",
-      description: "Fetch full detail of a kanban story by its card number (e.g. 23 for STR-23) within a project.",
+      description:
+        "Fetch full detail of a kanban story by its card number (e.g. 23 for STR-23) within a project. " +
+        "`card.externalSources` lists the links pinned to the story (Discord threads, GitHub, docs, etc.).",
       inputSchema: {
         companyId: z.string().describe("Zip Station company ID."),
         projectId: z.string().describe("Project the story belongs to."),
@@ -563,6 +591,62 @@ export function registerStoryTools(server: McpServer, api: ZipStationApi) {
             type: "text" as const,
             text: JSON.stringify({ priority, updated, total: cardNumbers.length, results }, null, 2),
           },
+        ],
+      };
+    }
+  );
+
+  server.registerTool(
+    "add_story_external_link",
+    {
+      title: "Add an external link to a story",
+      description:
+        "Pin a link (Discord thread/message, GitHub, docs, any http/https URL) to a story's External sources. " +
+        "Prefer this over putting links in the description. Adding a link that is already pinned is a no-op. " +
+        "Identify the story by card number (e.g. 23 for STR-23). Returns the updated story card.",
+      inputSchema: {
+        companyId: z.string().describe("Zip Station company ID."),
+        projectId: z.string().describe("Project the story belongs to."),
+        cardNumber: z.number().int().positive().describe("Story card number (e.g. 23 for STR-23)."),
+        url: z.string().min(1).describe("The http/https URL to pin, e.g. a Discord thread link."),
+      },
+    },
+    async ({ companyId, projectId, cardNumber, url }) => {
+      const story = await resolveStory(companyId, projectId, cardNumber);
+      const updated = await api.post<KanbanCard>(
+        `/api/v1/companies/${encodeURIComponent(companyId)}/projects/${encodeURIComponent(projectId)}/board/cards/${encodeURIComponent(story.id)}/external-source`,
+        { url }
+      );
+      return {
+        content: [
+          { type: "text" as const, text: JSON.stringify(updated, null, 2) },
+        ],
+      };
+    }
+  );
+
+  server.registerTool(
+    "remove_story_external_link",
+    {
+      title: "Remove an external link from a story",
+      description:
+        "Remove a link from a story's External sources. The URL must exactly match an existing entry's `url`; " +
+        "read it from get_story's `card.externalSources`. Identify the story by card number (e.g. 23 for STR-23). Returns the updated story card.",
+      inputSchema: {
+        companyId: z.string().describe("Zip Station company ID."),
+        projectId: z.string().describe("Project the story belongs to."),
+        cardNumber: z.number().int().positive().describe("Story card number (e.g. 23 for STR-23)."),
+        url: z.string().min(1).describe("Exact `url` of the external source to remove (from get_story `card.externalSources`)."),
+      },
+    },
+    async ({ companyId, projectId, cardNumber, url }) => {
+      const story = await resolveStory(companyId, projectId, cardNumber);
+      const updated = await api.delete<KanbanCard>(
+        `/api/v1/companies/${encodeURIComponent(companyId)}/projects/${encodeURIComponent(projectId)}/board/cards/${encodeURIComponent(story.id)}/external-source?url=${encodeURIComponent(url)}`
+      );
+      return {
+        content: [
+          { type: "text" as const, text: JSON.stringify(updated, null, 2) },
         ],
       };
     }

@@ -25,6 +25,8 @@ Per-request, stateless. The MCP server holds no session state; the bearer token 
 | `add_story_comment` | Posts a comment on a kanban story (uses internal story ID, not card number). |
 | `delete_story` | Deletes/archives a kanban story (soft delete — voided off the board, recoverable). By card number. |
 | `set_story_priority` | Bulk-sets the priority (Low/Normal/High/Urgent) of stories by card number. Reports per-story success/failure. |
+| `add_story_external_link` | Pins a link (Discord thread, GitHub, any http/https URL) to a story's External sources. Re-adding is a no-op. `create_story` also accepts `externalLinks`. |
+| `remove_story_external_link` | Removes a pinned link from a story by exact URL (see `card.externalSources` in `get_story`). |
 | `list_tickets` | Lists and searches tickets across every status. Filter by one or more states with `status`, plus priority/assignee/query. |
 | `create_ticket` | Opens a new ticket (Open state). Optional first message via `bodyHtml`/`body`. |
 | `get_ticket` | Reads a ticket and its messages. |
